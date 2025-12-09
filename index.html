@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Вгадай, у якому мішку золото</title>
+  <meta name="description" content="Міні-гра: обери мішок і забери виграш. На 3-й спробі пощастить.">
+  <style>
+    :root{ --gold1:#ffe27a; --gold2:#d7b341; --shadow:rgba(0,0,0,.45) }
+    *{box-sizing:border-box}
+    html,body{height:100%}
+    body{
+      margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif;
+      color:#fff; background:#0a1c16; overflow-x:hidden; -webkit-tap-highlight-color:transparent;
+    }
+
+    /* === ФОН: desktop за замовчуванням === */
+    .scene{
+      position:relative;
+      min-height:100svh;
+      display:flex; align-items:center; justify-content:center;
+      padding:clamp(12px,3vw,32px);
+      padding-left:calc(env(safe-area-inset-left) + 12px);
+      padding-right:calc(env(safe-area-inset-right) + 12px);
+      padding-top:calc(env(safe-area-inset-top) + 12px);
+      padding-bottom:calc(env(safe-area-inset-bottom) + 12px);
+      background:#0a1c16 url("bg.png") center/cover no-repeat;
+    }
+    .scene::after{ content:""; position:absolute; inset:0; box-shadow:inset 0 0 220px rgba(0,0,0,.45); pointer-events:none }
+
+    /* ✅ На телефонах підміняємо фон на bg-mobile.png.
+       Якщо файлу нема, другий шар підхопить desktop-фон як запасний. */
+    @media (max-width: 640px){
+      .scene{
+        background-image: url("bg-mobile.png"), url("bg.png");
+        background-position: center top, center;
+        background-size: cover, cover;
+        background-repeat: no-repeat, no-repeat;
+      }
+    }
+
+    .frame{ position:relative; width:min(1100px,96vw); text-align:center; padding:clamp(12px,3vw,28px) }
+    .title{ margin:0 0 .25em; font-weight:800; font-size:clamp(26px,7vw,44px); line-height:1.08; text-shadow:0 2px 0 rgba(0,0,0,.25) }
+    .subtitle{ margin:0 0 14px; font-size:clamp(14px,4.4vw,18px); opacity:.95; text-shadow:0 1px 0 rgba(0,0,0,.25) }
+    #status{ font-weight:800; margin:10px 0 6px; font-size:clamp(14px,4.2vw,18px) }
+
+    .bags{ position:relative; display:flex; align-items:flex-end; justify-content:center; gap:clamp(12px,6vw,44px); margin:clamp(12px,5vw,26px) 0 18px; z-index:2 }
+    .bag{ width:clamp(110px,28vw,220px); aspect-ratio:3/4; cursor:pointer; user-select:none; touch-action:manipulation; transition:transform .12s ease, filter .2s ease; will-change:transform,filter }
+    .bag:active{ transform:translateY(2px) scale(.995) }
+    .disabled .bag{ pointer-events:none; opacity:.92 }
+    @media (hover:hover){ .bag:hover{ transform:translateY(-2px) } }
+
+    .shake{ animation:shake .38s ease both }
+    @keyframes shake{ 20%{transform:translateX(-8px)} 40%{transform:translateX(8px)} 60%{transform:translateX(-4px)} 80%{transform:translateX(4px)} }
+    .glow{ filter:drop-shadow(0 0 24px rgba(255,184,28,.85)) drop-shadow(0 8px 24px var(--shadow)) }
+
+    .hint{ opacity:.9; font-size:clamp(13px,3.8vw,16px) }
+    .cta{
+      display:inline-block; margin-top:18px; padding:14px 22px; min-height:44px; width:min(82vw,340px);
+      border:0; border-radius:12px; cursor:pointer; font-weight:800; letter-spacing:.2px; color:#332300;
+      background:linear-gradient(180deg,var(--gold1),var(--gold2)); box-shadow:0 6px 0 #8a6b15, 0 12px 28px rgba(0,0,0,.35);
+      transition:transform .06s ease, box-shadow .06s ease, filter .2s ease;
+    }
+    .cta:active{ transform:translateY(2px); box-shadow:0 4px 0 #8a6b15, 0 10px 22px rgba(0,0,0,.35) }
+  </style>
+</head>
+<body>
+  <main class="scene">
+    <div class="frame" role="region" aria-label="Гра: вгадай мішок">
+      <h1 class="title">Вгадай, у якому мішку золото</h1>
+      <p class="subtitle">Зроби вибір із трьох мішків. На 3-й спробі обов’язково пощастить 🎁</p>
+
+      <div id="status">Обери мішок…</div>
+
+      <div id="bags" class="bags" aria-live="polite"></div>
+
+      <p class="hint">Натисни на мішок. Можеш грати скільки завгодно.</p>
+
+      <button id="claim" class="cta" style="display:none">Забрати виграш</button>
+    </div>
+  </main>
+
+  <script>
+    const IMG_CLOSED = "bag.png";
+    const IMG_OPEN   = "bag-open.png";
+
+    const $ = s => document.querySelector(s);
+    const bagsEl = $("#bags");
+    const statusEl = $("#status");
+    const claimBtn = $("#claim");
+
+    function renderBags(){
+      bagsEl.classList.remove("disabled");
+      bagsEl.innerHTML = "";
+      for(let i=0;i<3;i++){
+        const img = document.createElement("img");
+        img.src = IMG_CLOSED;
+        img.alt = `Мішок ${i+1}`;
+        img.className = "bag";
+        img.decoding = "async";
+        img.loading = "eager";
+        img.draggable = false;
+        img.setAttribute("role","button");
+        img.tabIndex = 0;
+        bagsEl.appendChild(img);
+      }
+    }
+
+    function startRound(){
+      statusEl.textContent = "Обери мішок…";
+      claimBtn.style.display = "none";
+      renderBags();
+
+      let attempt = 0;
+      const bagNodes = [...bagsEl.children];
+
+      function onPick(ev){
+        if(bagsEl.classList.contains("disabled")) return;
+        const el = ev.currentTarget;
+        attempt++;
+
+        if(attempt < 3){
+          el.classList.remove("glow");
+          el.classList.add("shake");
+          setTimeout(()=>el.classList.remove("shake"), 420);
+          statusEl.textContent = attempt === 1 ? "Не пощастило. Спробуй ще." : "Ще трохи — зараз вийде!";
+        }else{
+          el.src = IMG_OPEN;
+          el.classList.add("glow");
+          bagsEl.classList.add("disabled");
+          statusEl.textContent = "Влучно! Золото твоє ✨";
+          claimBtn.style.display = "inline-block";
+        }
+      }
+
+      bagNodes.forEach(b=>{
+        b.addEventListener("click", onPick, {passive:true});
+        b.addEventListener("keydown", e=>{
+          if(e.key==="Enter"||e.key===" "){ e.preventDefault(); onPick({currentTarget:b}); }
+        });
+      });
+    }
+
+    startRound();
+
+    claimBtn.addEventListener("click", ()=>{
+      claimBtn.textContent = "Зараховано!";
+      setTimeout(()=>{ claimBtn.textContent = "Забрати виграш"; startRound(); }, 900);
+    });
+
+    // preload
+    [IMG_CLOSED, IMG_OPEN].forEach(src=>{ const i=new Image(); i.src=src; });
+  </script>
+</body>
+</html>
+
